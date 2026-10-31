@@ -15,6 +15,11 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos::{InputHandlerBackend, SnapshotBackend};
 
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+mod unsupported;
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+use unsupported::{InputHandlerBackend, SnapshotBackend};
+
 use std::fmt;
 
 /// Why an [`InputHandler`] couldn't be created.
@@ -27,13 +32,22 @@ pub enum Error {
     PermissionDenied,
     /// No keyboard was found.
     NoKeyboard,
+    /// The keyboard can't be read on this platform.
+    Unsupported,
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::PermissionDenied if cfg!(target_os = "linux") => {
+                "no permission to read the keyboard; the user must be in the input group"
+            }
+            Self::PermissionDenied if cfg!(target_os = "macos") => {
+                "no permission to read the keyboard; allow Input Monitoring for this application in System Settings"
+            }
             Self::PermissionDenied => "no permission to read the keyboard",
             Self::NoKeyboard => "no keyboard found",
+            Self::Unsupported => "reading the keyboard isn't supported on this platform",
         })
     }
 }
@@ -43,6 +57,7 @@ impl std::error::Error for Error {}
 /// Cross-platform input handler for querying keyboard key states.
 pub struct InputHandler {
     backend: InputHandlerBackend,
+    focused: bool,
 }
 
 impl InputHandler {
@@ -55,7 +70,21 @@ impl InputHandler {
     pub fn new() -> Result<Self, Error> {
         Ok(Self {
             backend: InputHandlerBackend::new()?,
+            focused: true,
         })
+    }
+
+    /// Sets whether the application has focus. Keys are read whichever window
+    /// has focus, so an application that can tell, like a terminal program
+    /// with focus reporting, can make keys count only while it does. While
+    /// unfocused, no key is pressed. Handlers start focused.
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    /// Whether the handler counts keys as focused; see [`set_focused`](Self::set_focused).
+    pub fn is_focused(&self) -> bool {
+        self.focused
     }
 
     /// Reads the state of every key at once.
@@ -64,7 +93,7 @@ impl InputHandler {
     /// several keys: on Linux, `is_pressed` reads every input device each time.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            backend: self.backend.snapshot(),
+            backend: self.focused.then(|| self.backend.snapshot()),
         }
     }
 
@@ -78,7 +107,7 @@ impl InputHandler {
     ///
     /// `true` if the key is currently pressed, `false` otherwise.
     pub fn is_pressed(&self, key: KeyCode) -> bool {
-        self.backend.is_pressed(key)
+        self.focused && self.backend.is_pressed(key)
     }
 }
 
@@ -87,16 +116,38 @@ impl InputHandler {
 /// On Linux it holds the state at the moment it was taken. On macOS and Windows,
 /// which can read single keys cheaply, keys are read when queried.
 pub struct Snapshot {
-    backend: SnapshotBackend,
+    // None if taken while unfocused
+    backend: Option<SnapshotBackend>,
 }
 
 impl Snapshot {
     /// Checks if a specific key was pressed.
     pub fn is_pressed(&self, key: KeyCode) -> bool {
-        self.backend.is_pressed(key)
+        self.backend
+            .as_ref()
+            .is_some_and(|backend| backend.is_pressed(key))
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_pressed_while_unfocused() {
+        assert!(!Snapshot { backend: None }.is_pressed(KeyCode::KeyW));
+
+        // Needs a readable keyboard, which CI runners don't have
+        let Ok(mut handler) = InputHandler::new() else {
+            return;
+        };
+        assert!(handler.is_focused());
+        handler.set_focused(false);
+        assert!(handler.snapshot().backend.is_none());
+        assert!(!handler.is_pressed(KeyCode::KeyW));
+    }
+}
 
 /// Represents a keyboard key that can be queried.
 ///

@@ -29,6 +29,10 @@
 //! together, which is cheaper than many [`is_pressed`](InputHandler::is_pressed)
 //! calls on Linux.
 //!
+//! Keys are read whichever window has focus. An application that knows when it
+//! has focus can pass that on with [`InputHandler::set_focused`], so keys only
+//! count while it does.
+//!
 //! ## Note on Permissions
 //!
 //! - **Linux**: Requires read access to `/dev/input/event*` devices. You may need to add your user
@@ -37,6 +41,8 @@
 //! - **macOS**: Requires accessibility permissions. The application may need to be granted
 //!   "Input Monitoring" permission in System Preferences → Security & Privacy → Privacy.
 //! - **Windows**: No special permissions required.
+//!
+//! On other platforms, [`InputHandler::new`] returns [`Error::Unsupported`].
 
 pub mod input_handler;
 pub use input_handler::{Error, InputHandler, KeyCode, Snapshot};
