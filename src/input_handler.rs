@@ -3,19 +3,42 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-use linux::InputHandlerBackend;
+use linux::{InputHandlerBackend, SnapshotBackend};
 
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-use windows::InputHandlerBackend;
+use windows::{InputHandlerBackend, SnapshotBackend};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-use macos::InputHandlerBackend;
+use macos::{InputHandlerBackend, SnapshotBackend};
 
+use std::fmt;
 
+/// Why an [`InputHandler`] couldn't be created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    /// The keyboard can't be read without permission. On Linux, the user must
+    /// be in the `input` group; on macOS, the application needs Input Monitoring
+    /// access.
+    PermissionDenied,
+    /// No keyboard was found.
+    NoKeyboard,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::PermissionDenied => "no permission to read the keyboard",
+            Self::NoKeyboard => "no keyboard found",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
 
 /// Cross-platform input handler for querying keyboard key states.
 pub struct InputHandler {
@@ -24,9 +47,24 @@ pub struct InputHandler {
 
 impl InputHandler {
     /// Creates a new input handler.
-    pub fn new() -> Self {
-        Self {
-            backend: InputHandlerBackend::new(),
+    ///
+    /// # Errors
+    ///
+    /// Fails if no keyboard can be read, such as when the permissions described
+    /// in the [crate documentation](crate) are missing.
+    pub fn new() -> Result<Self, Error> {
+        Ok(Self {
+            backend: InputHandlerBackend::new()?,
+        })
+    }
+
+    /// Reads the state of every key at once.
+    ///
+    /// This is cheaper than calling [`is_pressed`](Self::is_pressed) for each of
+    /// several keys: on Linux, `is_pressed` reads every input device each time.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            backend: self.backend.snapshot(),
         }
     }
 
@@ -39,6 +77,21 @@ impl InputHandler {
     /// # Returns
     ///
     /// `true` if the key is currently pressed, `false` otherwise.
+    pub fn is_pressed(&self, key: KeyCode) -> bool {
+        self.backend.is_pressed(key)
+    }
+}
+
+/// The state of every key, from [`InputHandler::snapshot`].
+///
+/// On Linux it holds the state at the moment it was taken. On macOS and Windows,
+/// which can read single keys cheaply, keys are read when queried.
+pub struct Snapshot {
+    backend: SnapshotBackend,
+}
+
+impl Snapshot {
+    /// Checks if a specific key was pressed.
     pub fn is_pressed(&self, key: KeyCode) -> bool {
         self.backend.is_pressed(key)
     }

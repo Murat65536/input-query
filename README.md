@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 fn main() {
-    let handler = InputHandler::new();
+    let handler = InputHandler::new().expect("can't read the keyboard");
 
     loop {
         if handler.is_pressed(KeyCode::KeyEsc) {

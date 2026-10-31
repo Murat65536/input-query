@@ -1,15 +1,20 @@
 //! Windows implementation using Win32 GetAsyncKeyState API.
 
-use crate::input_handler::KeyCode;
+use crate::input_handler::{Error, KeyCode};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY};
 
 /// Windows-specific input handler backend
 pub struct InputHandlerBackend;
 
 impl InputHandlerBackend {
-    /// Creates a new input handler backend.
-    pub fn new() -> Self {
-        InputHandlerBackend
+    /// Creates a new input handler backend. Windows needs no permission.
+    pub fn new() -> Result<Self, Error> {
+        Ok(InputHandlerBackend)
+    }
+
+    /// Keys are read cheaply one at a time, so a snapshot reads them when queried.
+    pub fn snapshot(&self) -> SnapshotBackend {
+        SnapshotBackend
     }
 
     /// Checks if a specific key is currently pressed.
@@ -126,5 +131,15 @@ impl InputHandlerBackend {
             KeyCode::KeyPrint => 0x2C,
             _ => 0,
         })
+    }
+}
+
+/// Reads keys when queried, since reading one is cheap
+pub struct SnapshotBackend;
+
+impl SnapshotBackend {
+    /// Checks if a specific key is currently pressed.
+    pub fn is_pressed(&self, key: KeyCode) -> bool {
+        InputHandlerBackend.is_pressed(key)
     }
 }

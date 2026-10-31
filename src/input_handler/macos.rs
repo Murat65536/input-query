@@ -1,8 +1,7 @@
 //! macOS implementation using Core Graphics Event APIs.
 
-use crate::input_handler::KeyCode;
-use core_graphics::event::{CGEventSourceStateID, CGEventType, EventField};
-use core_graphics::event_source::CGEventSource;
+use crate::input_handler::{Error, KeyCode};
+use core_graphics::event_source::CGEventSourceStateID;
 
 /// macOS-specific input handler using CGEventSourceKeyState.
 ///
@@ -16,9 +15,19 @@ use core_graphics::event_source::CGEventSource;
 pub struct InputHandlerBackend;
 
 impl InputHandlerBackend {
-    /// Creates a new input handler backend.
-    pub fn new() -> Self {
-        InputHandlerBackend
+    /// Creates a new input handler backend, if Input Monitoring is allowed.
+    pub fn new() -> Result<Self, Error> {
+        // SAFETY: takes no arguments and only reports the permission
+        if unsafe { CGPreflightListenEventAccess() } {
+            Ok(InputHandlerBackend)
+        } else {
+            Err(Error::PermissionDenied)
+        }
+    }
+
+    /// Keys are read cheaply one at a time, so a snapshot reads them when queried.
+    pub fn snapshot(&self) -> SnapshotBackend {
+        SnapshotBackend
     }
 
     /// Checks if a specific key is currently pressed.
@@ -32,12 +41,8 @@ impl InputHandlerBackend {
     /// `true` if the key is currently pressed, `false` otherwise.
     pub fn is_pressed(&self, key: KeyCode) -> bool {
         let keycode = Self::to_keycode(key);
-        unsafe {
-            core_graphics::event::CGEventSourceKeyState(
-                CGEventSourceStateID::CombinedSessionState,
-                keycode
-            )
-        }
+        // SAFETY: only reads the state of one key
+        unsafe { CGEventSourceKeyState(CGEventSourceStateID::CombinedSessionState, keycode) }
     }
 
     fn to_keycode(key: KeyCode) -> u16 {
@@ -133,4 +138,22 @@ impl InputHandlerBackend {
             _ => 0xFFFF,
         }
     }
+}
+
+/// Reads keys when queried, since reading one is cheap
+pub struct SnapshotBackend;
+
+impl SnapshotBackend {
+    /// Checks if a specific key is currently pressed.
+    pub fn is_pressed(&self, key: KeyCode) -> bool {
+        InputHandlerBackend.is_pressed(key)
+    }
+}
+
+// Core Graphics functions the core-graphics crate doesn't bind
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceKeyState(state: CGEventSourceStateID, key: u16) -> bool;
+    // Whether the application has Input Monitoring access (macOS 10.15 and later)
+    fn CGPreflightListenEventAccess() -> bool;
 }

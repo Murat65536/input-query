@@ -5,7 +5,13 @@ use std::time::Duration;
 fn main() {
     println!("Press esc to quit");
 
-    let handler = InputHandler::new();
+    let handler = match InputHandler::new() {
+        Ok(handler) => handler,
+        Err(error) => {
+            eprintln!("Can't read the keyboard: {error}");
+            return;
+        }
+    };
 
     loop {
         if handler.is_pressed(KeyCode::KeyEsc) {

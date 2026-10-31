@@ -9,7 +9,7 @@
 //! use std::thread;
 //! use std::time::Duration;
 //!
-//! let handler = InputHandler::new();
+//! let handler = InputHandler::new().expect("can't read the keyboard");
 //!
 //! loop {
 //!     if handler.is_pressed(KeyCode::KeyEsc) {
@@ -25,13 +25,18 @@
 //! }
 //! ```
 //!
+//! To check several keys at once, [`InputHandler::snapshot`] reads them all
+//! together, which is cheaper than many [`is_pressed`](InputHandler::is_pressed)
+//! calls on Linux.
+//!
 //! ## Note on Permissions
 //!
 //! - **Linux**: Requires read access to `/dev/input/event*` devices. You may need to add your user
-//!   to the `input` group or run with appropriate permissions.
+//!   to the `input` group or run with appropriate permissions. Without it,
+//!   [`InputHandler::new`] returns [`Error::PermissionDenied`].
 //! - **macOS**: Requires accessibility permissions. The application may need to be granted
 //!   "Input Monitoring" permission in System Preferences → Security & Privacy → Privacy.
 //! - **Windows**: No special permissions required.
 
 pub mod input_handler;
-pub use input_handler::{InputHandler, KeyCode};
+pub use input_handler::{Error, InputHandler, KeyCode, Snapshot};

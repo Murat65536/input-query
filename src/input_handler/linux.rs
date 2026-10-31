@@ -1,7 +1,8 @@
 //! Linux implementation using evdev for direct input device access.
 
-use evdev::{self};
-use crate::input_handler::KeyCode;
+use evdev::{self, AttributeSet};
+use std::{fs, io};
+use crate::input_handler::{Error, KeyCode};
 
 /// Linux-specific input handler backend
 pub struct InputHandlerBackend {
@@ -10,19 +11,56 @@ pub struct InputHandlerBackend {
 
 impl InputHandlerBackend {
     /// Creates a new input handler backend.
-    pub fn new() -> Self {
-        let devices: Vec<_> = evdev::enumerate()
-            .filter_map(|(_, device)| {
+    pub fn new() -> Result<Self, Error> {
+        let entries = fs::read_dir("/dev/input").map_err(|_| Error::NoKeyboard)?;
+        let mut devices = Vec::new();
+        let mut permission_denied = false;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_event_device = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("event"));
+            if !is_event_device {
+                continue;
+            }
+            match evdev::Device::open(&path) {
                 // Keep only devices that support key events
-                if device.supported_keys().is_some() {
-                    Some(device)
-                } else {
-                    None
+                Ok(device) if device.supported_keys().is_some() => devices.push(device),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    permission_denied = true;
                 }
-            })
-            .collect();
+                Err(_) => {}
+            }
+        }
 
-        InputHandlerBackend { devices }
+        // Some devices with keys, like game controllers, are usually readable
+        // without the permission keyboards need, so it takes a keyboard to know
+        // that keys can be read
+        let has_keyboard = devices.iter().any(|device| {
+            device
+                .supported_keys()
+                .is_some_and(|keys| keys.contains(evdev::KeyCode::KEY_A))
+        });
+        if !has_keyboard && permission_denied {
+            return Err(Error::PermissionDenied);
+        }
+        if devices.is_empty() {
+            return Err(Error::NoKeyboard);
+        }
+        Ok(InputHandlerBackend { devices })
+    }
+
+    /// Reads the state of every key on every device.
+    pub fn snapshot(&self) -> SnapshotBackend {
+        SnapshotBackend {
+            states: self
+                .devices
+                .iter()
+                .filter_map(|device| device.get_key_state().ok())
+                .collect(),
+        }
     }
 
     /// Checks if a specific key is currently pressed.
@@ -35,16 +73,7 @@ impl InputHandlerBackend {
     ///
     /// `true` if the key is currently pressed, `false` otherwise.
     pub fn is_pressed(&self, key: KeyCode) -> bool {
-        let evdev_code = Self::to_evdev_code(key);
-        let ev_key = evdev::KeyCode(evdev_code);
-        for device in &self.devices {
-            if let Ok(key_state) = device.get_key_state() {
-                if key_state.contains(ev_key) {
-                    return true;
-                }
-            }
-        }
-        false
+        self.snapshot().is_pressed(key)
     }
 
     fn to_evdev_code(key: KeyCode) -> u16 {
@@ -700,5 +729,18 @@ impl InputHandlerBackend {
             KeyCode::BtnTriggerHappy40 => EvKeyCode::BTN_TRIGGER_HAPPY40.code(),
             KeyCode::KeyMax => 767,
         }
+    }
+}
+
+/// Key states read from every device at once
+pub struct SnapshotBackend {
+    states: Vec<AttributeSet<evdev::KeyCode>>,
+}
+
+impl SnapshotBackend {
+    /// Checks if a specific key was pressed on any device.
+    pub fn is_pressed(&self, key: KeyCode) -> bool {
+        let ev_key = evdev::KeyCode(InputHandlerBackend::to_evdev_code(key));
+        self.states.iter().any(|state| state.contains(ev_key))
     }
 }
