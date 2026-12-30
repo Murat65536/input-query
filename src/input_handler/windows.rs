@@ -125,10 +125,15 @@ impl InputHandlerBackend {
             KeyCode::KeyLeftmeta => 0x5B,
             KeyCode::KeyRightmeta => 0x5C,
             KeyCode::KeyNextsong => 0xB0,
-            KeyCode::KeyPlayPause => 0xCD,
+            KeyCode::KeyPlayPause => 0xB3,
             KeyCode::KeyPrevioussong => 0xB1,
             KeyCode::KeyStopcd => 0xB2,
             KeyCode::KeyPrint => 0x2C,
+            KeyCode::BtnLeft | KeyCode::BtnMouse => 0x01,
+            KeyCode::BtnRight => 0x02,
+            KeyCode::BtnMiddle => 0x04,
+            KeyCode::BtnSide => 0x05,
+            KeyCode::BtnExtra => 0x06,
             _ => 0,
         })
     }

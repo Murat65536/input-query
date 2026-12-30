@@ -40,9 +40,26 @@ impl InputHandlerBackend {
     ///
     /// `true` if the key is currently pressed, `false` otherwise.
     pub fn is_pressed(&self, key: KeyCode) -> bool {
+        if let Some(button) = Self::to_button(key) {
+            // SAFETY: only reads the state of one button
+            return unsafe {
+                CGEventSourceButtonState(CGEventSourceStateID::CombinedSessionState, button)
+            };
+        }
         let keycode = Self::to_keycode(key);
         // SAFETY: only reads the state of one key
         unsafe { CGEventSourceKeyState(CGEventSourceStateID::CombinedSessionState, keycode) }
+    }
+
+    fn to_button(key: KeyCode) -> Option<u32> {
+        match key {
+            KeyCode::BtnLeft | KeyCode::BtnMouse => Some(0),
+            KeyCode::BtnRight => Some(1),
+            KeyCode::BtnMiddle => Some(2),
+            KeyCode::BtnSide => Some(3),
+            KeyCode::BtnExtra => Some(4),
+            _ => None,
+        }
     }
 
     fn to_keycode(key: KeyCode) -> u16 {
@@ -154,6 +171,7 @@ impl SnapshotBackend {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventSourceKeyState(state: CGEventSourceStateID, key: u16) -> bool;
+    fn CGEventSourceButtonState(state: CGEventSourceStateID, button: u32) -> bool;
     // Whether the application has Input Monitoring access (macOS 10.15 and later)
     fn CGPreflightListenEventAccess() -> bool;
 }
