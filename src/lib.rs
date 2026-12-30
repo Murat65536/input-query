@@ -36,9 +36,9 @@
 //!
 //! ## Mouse
 //!
-//! In a terminal on Unix, [`MouseHandler`] reads the mouse, in pixels if the
-//! terminal supports it. Programs that already read the terminal, such as with
-//! crossterm, can use [`MouseCapture`].
+//! In a terminal, [`MouseHandler`] reads the mouse, in pixels if the terminal
+//! supports it, and by cell otherwise or on Windows. Programs that already read
+//! the terminal, such as with crossterm, can use [`MouseCapture`].
 //!
 //! ## Note on Permissions
 //!
@@ -51,7 +51,7 @@
 //!
 //! On other platforms, [`InputHandler::new`] returns [`Error::Unsupported`].
 //!
-//! Reading the mouse needs no permission. It isn't supported on Windows yet.
+//! Reading the mouse needs no permission.
 
 pub mod input_handler;
 pub use input_handler::{Error, InputHandler, KeyCode, Snapshot};

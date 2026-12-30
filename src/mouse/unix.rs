@@ -1,7 +1,7 @@
 //! The terminal a program runs in, on Unix.
 
-use super::Size;
-use super::protocol::{Input, Parser};
+use super::protocol::{self, Input, Parser};
+use super::{Size, State};
 use crate::Error;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 const KIND: &str = "\x1b[c";
 const PATIENCE: Duration = Duration::from_secs(1);
 
-pub type Settings = libc::termios;
-
 pub struct Terminal {
     tty: File,
+    original: libc::termios,
+    pixels: bool,
+    parser: Parser,
 }
 
 impl Terminal {
@@ -26,7 +27,17 @@ impl Terminal {
             .write(true)
             .open("/dev/tty")
             .map_err(|_| Error::NoTerminal)?;
-        Ok(Self { tty })
+        let mut terminal = Self {
+            original: settings(&tty).map_err(|_| Error::NoTerminal)?,
+            tty,
+            pixels: false,
+            parser: Parser::default(),
+        };
+        terminal.pixels = terminal.size().cell().is_some()
+            && terminal
+                .ask(protocol::ASK_FOR_PIXELS)
+                .is_ok_and(|answers| protocol::has_pixels(&answers));
+        Ok(terminal)
     }
 
     pub fn size(&self) -> Size {
@@ -46,19 +57,63 @@ impl Terminal {
         }
     }
 
-    pub fn settings(&self) -> io::Result<Settings> {
-        let mut settings = MaybeUninit::uninit();
-        // SAFETY: `settings` is only assumed initialized on success
-        unsafe {
-            if libc::tcgetattr(self.tty.as_raw_fd(), settings.as_mut_ptr()) != 0 {
-                return Err(io::Error::last_os_error());
+    pub fn in_pixels(&self) -> bool {
+        self.pixels
+    }
+
+    /// Takes over the terminal's input.
+    pub fn start(&self) -> io::Result<()> {
+        self.set_raw(0)?;
+        self.turn_on()
+    }
+
+    pub fn stop(&self) {
+        // Waits for the terminal to stop, so late reports aren't echoed
+        let _ = self.ask(protocol::turn_off(self.pixels));
+        let _ = self.restore(&self.original, true);
+    }
+
+    /// Turns on reporting for a program that reads the terminal itself.
+    pub fn turn_on(&self) -> io::Result<()> {
+        self.write(protocol::turn_on(self.pixels))
+    }
+
+    pub fn turn_off(&self) {
+        let _ = self.write(protocol::turn_off(self.pixels));
+    }
+
+    pub fn read(&mut self, state: &mut State) {
+        let mut interrupted = false;
+        let mut bytes = [0; 1024];
+        loop {
+            let count = self.read_bytes(&mut bytes).unwrap_or(0);
+            for &byte in &bytes[..count] {
+                match self.parser.next(byte) {
+                    Some(Input::Sequence(sequence)) => protocol::read_sequence(&sequence, state),
+                    Some(Input::Interrupt) => interrupted = true,
+                    None => {}
+                }
             }
-            Ok(settings.assume_init())
+            if count < bytes.len() {
+                break;
+            }
+        }
+        if interrupted {
+            self.interrupt();
+            *state = State::default();
         }
     }
 
+    fn interrupt(&self) {
+        // This usually ends the program, so put the terminal back first
+        self.stop();
+        // SAFETY: only signals this process
+        unsafe { libc::raise(libc::SIGINT) };
+        let _ = self.start();
+    }
+
     /// `flush` drops unread input.
-    pub fn restore(&self, settings: &Settings, flush: bool) -> io::Result<()> {
+    fn restore(&self, settings: &libc::termios, flush: bool) -> io::Result<()> {
         let when = if flush {
             libc::TCSAFLUSH
         } else {
@@ -72,8 +127,8 @@ impl Terminal {
     }
 
     /// Reads give up after `tenths` of a second without input.
-    pub fn set_raw(&self, tenths: u8) -> io::Result<()> {
-        let mut settings = self.settings()?;
+    fn set_raw(&self, tenths: u8) -> io::Result<()> {
+        let mut settings = settings(&self.tty)?;
         // SAFETY: `settings` is initialized
         unsafe { libc::cfmakeraw(&mut settings) };
         // Keeps newlines working in the program's output
@@ -83,14 +138,14 @@ impl Terminal {
         self.restore(&settings, false)
     }
 
-    pub fn write(&self, text: &str) -> io::Result<()> {
+    fn write(&self, text: &str) -> io::Result<()> {
         // Locked so as not to split another escape code
         let mut stdout = io::stdout().lock();
         let _ = stdout.flush();
         (&self.tty).write_all(text.as_bytes())
     }
 
-    pub fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
+    fn read_bytes(&self, bytes: &mut [u8]) -> io::Result<usize> {
         loop {
             match (&self.tty).read(bytes) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -100,8 +155,8 @@ impl Terminal {
     }
 
     /// Returns the control sequences sent in answer. Other input is lost.
-    pub fn ask(&self, question: &str) -> io::Result<Vec<String>> {
-        let settings = self.settings()?;
+    fn ask(&self, question: &str) -> io::Result<Vec<String>> {
+        let settings = settings(&self.tty)?;
         self.set_raw(1)?;
         let answers = self.ask_raw(question);
         self.restore(&settings, false)?;
@@ -116,7 +171,7 @@ impl Terminal {
         let mut answers = Vec::new();
         while Instant::now() < deadline {
             let mut bytes = [0; 256];
-            let count = self.read(&mut bytes)?;
+            let count = self.read_bytes(&mut bytes)?;
             for &byte in &bytes[..count] {
                 if let Some(Input::Sequence(answer)) = parser.next(byte) {
                     if answer.starts_with('?') && answer.ends_with('c') {
@@ -128,9 +183,15 @@ impl Terminal {
         }
         Ok(answers)
     }
+}
 
-    pub fn interrupt(&self) {
-        // SAFETY: only signals this process
-        unsafe { libc::raise(libc::SIGINT) };
+fn settings(tty: &File) -> io::Result<libc::termios> {
+    let mut settings = MaybeUninit::uninit();
+    // SAFETY: `settings` is only assumed initialized on success
+    unsafe {
+        if libc::tcgetattr(tty.as_raw_fd(), settings.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(settings.assume_init())
     }
 }

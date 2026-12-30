@@ -31,7 +31,7 @@ fn main() {
 
 ### Mouse
 
-In a terminal on Linux, macOS and other Unix systems, `MouseHandler` reads the mouse:
+In a terminal, `MouseHandler` reads the mouse:
 
 ```rust
 use input_query::{KeyCode, MouseHandler};
@@ -54,7 +54,7 @@ fn main() {
 }
 ```
 
-Positions are precise to the pixel in terminals with SGR-Pixels (mode 1016), such as kitty and Ghostty, and to the cell in others.
+Positions are precise to the pixel in terminals with SGR-Pixels (mode 1016), such as kitty and Ghostty, and to the cell in others and on Windows.
 
 `MouseHandler` takes over the terminal's input. If your program already reads it, such as with crossterm, use `MouseCapture` instead.
 

@@ -1,10 +1,8 @@
 //! Fallback for platforms where the terminal can't be read.
 
-use super::Size;
+use super::{Size, State};
 use crate::Error;
 use std::io;
-
-pub enum Settings {}
 
 pub enum Terminal {}
 
@@ -17,31 +15,27 @@ impl Terminal {
         match *self {}
     }
 
-    pub fn settings(&self) -> io::Result<Settings> {
+    pub fn in_pixels(&self) -> bool {
         match *self {}
     }
 
-    pub fn restore(&self, _settings: &Settings, _flush: bool) -> io::Result<()> {
+    pub fn start(&self) -> io::Result<()> {
         match *self {}
     }
 
-    pub fn set_raw(&self, _tenths: u8) -> io::Result<()> {
+    pub fn stop(&self) {
         match *self {}
     }
 
-    pub fn write(&self, _text: &str) -> io::Result<()> {
+    pub fn turn_on(&self) -> io::Result<()> {
         match *self {}
     }
 
-    pub fn read(&self, _bytes: &mut [u8]) -> io::Result<usize> {
+    pub fn turn_off(&self) {
         match *self {}
     }
 
-    pub fn ask(&self, _question: &str) -> io::Result<Vec<String>> {
-        match *self {}
-    }
-
-    pub fn interrupt(&self) {
+    pub fn read(&mut self, _state: &mut State) {
         match *self {}
     }
 }

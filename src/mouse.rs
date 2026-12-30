@@ -1,21 +1,28 @@
 //! The mouse, as the terminal reports it.
 
-mod protocol;
-#[cfg(test)]
-mod tests;
+mod state;
 
+#[cfg(unix)]
+mod protocol;
+#[cfg(all(test, unix))]
+mod tests;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-use unix::{Settings, Terminal};
+use unix::Terminal;
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::Terminal;
+
+#[cfg(not(any(unix, windows)))]
 mod unsupported;
-#[cfg(not(unix))]
-use unsupported::{Settings, Terminal};
+#[cfg(not(any(unix, windows)))]
+use unsupported::Terminal;
 
 use crate::{Error, KeyCode};
-use protocol::{Input, Parser, State};
+use state::State;
 
 /// Where the mouse is, in cells from the top left corner of the terminal.
 ///
@@ -57,9 +64,6 @@ pub struct MouseScroll {
 /// ```
 pub struct MouseHandler {
     terminal: Terminal,
-    original: Settings,
-    pixels: bool,
-    parser: Parser,
     state: State,
 }
 
@@ -68,63 +72,26 @@ impl MouseHandler {
     ///
     /// # Errors
     ///
-    /// Fails if the program isn't running in a terminal, or isn't on Unix.
+    /// Fails if the program isn't running in a terminal.
     pub fn new() -> Result<Self, Error> {
-        let terminal = Terminal::open()?;
-        let original = terminal.settings().map_err(|_| Error::NoTerminal)?;
         let handler = Self {
-            pixels: has_pixels(&terminal),
-            terminal,
-            original,
-            parser: Parser::default(),
+            terminal: Terminal::open()?,
             state: State::default(),
         };
-        handler.start().map_err(|_| Error::NoTerminal)?;
+        handler.terminal.start().map_err(|_| Error::NoTerminal)?;
         Ok(handler)
-    }
-
-    fn start(&self) -> std::io::Result<()> {
-        self.terminal.set_raw(0)?;
-        self.terminal.write(protocol::turn_on(self.pixels))
-    }
-
-    fn stop(&self) {
-        // Waits for the terminal to stop, so late reports aren't echoed
-        let _ = self.terminal.ask(protocol::turn_off(self.pixels));
-        let _ = self.terminal.restore(&self.original, true);
     }
 
     /// Reads what the mouse has done since the last update. Call it once a frame.
     pub fn update(&mut self) {
         self.state.next_update();
-        let mut interrupted = false;
-        let mut bytes = [0; 1024];
-        loop {
-            let count = self.terminal.read(&mut bytes).unwrap_or(0);
-            for &byte in &bytes[..count] {
-                match self.parser.next(byte) {
-                    Some(Input::Sequence(sequence)) => self.state.read(&sequence),
-                    Some(Input::Interrupt) => interrupted = true,
-                    None => {}
-                }
-            }
-            if count < bytes.len() {
-                break;
-            }
-        }
-        if interrupted {
-            // This usually ends the program, so put the terminal back first
-            self.stop();
-            self.terminal.interrupt();
-            self.state = State::default();
-            let _ = self.start();
-        }
+        self.terminal.read(&mut self.state);
     }
 
     /// Where the mouse is, if known. Not all terminals say when it leaves.
     pub fn position(&self) -> Option<MousePosition> {
         let at = self.state.at?;
-        Some(self.terminal.size().position(at, self.pixels))
+        Some(self.terminal.size().position(at, self.terminal.in_pixels()))
     }
 
     /// Checks if a mouse button, like [`KeyCode::BtnLeft`], is currently pressed.
@@ -141,13 +108,13 @@ impl MouseHandler {
 
     /// Whether the terminal reports pixels rather than cells.
     pub fn in_pixels(&self) -> bool {
-        self.pixels
+        self.terminal.in_pixels()
     }
 }
 
 impl Drop for MouseHandler {
     fn drop(&mut self) {
-        self.stop();
+        self.terminal.stop();
     }
 }
 
@@ -166,7 +133,6 @@ impl Drop for MouseHandler {
 /// In debug builds, crossterm 0.29 panics on pixel 0, at the left and top edges.
 pub struct MouseCapture {
     terminal: Terminal,
-    pixels: bool,
 }
 
 impl MouseCapture {
@@ -174,14 +140,11 @@ impl MouseCapture {
     ///
     /// # Errors
     ///
-    /// Fails if the program isn't running in a terminal, or isn't on Unix.
+    /// Fails if the program isn't running in a terminal.
     pub fn new() -> Result<Self, Error> {
         let terminal = Terminal::open()?;
-        let pixels = has_pixels(&terminal);
-        terminal
-            .write(protocol::turn_on(pixels))
-            .map_err(|_| Error::NoTerminal)?;
-        Ok(Self { terminal, pixels })
+        terminal.turn_on().map_err(|_| Error::NoTerminal)?;
+        Ok(Self { terminal })
     }
 
     /// Converts the column and row of a crossterm mouse event.
@@ -189,26 +152,19 @@ impl MouseCapture {
         // crossterm 0.29 wraps pixel 0 to this in release builds
         let count = |at| if at == u16::MAX { 0 } else { i64::from(at) };
         let at = (count(column), count(row));
-        self.terminal.size().position(at, self.pixels)
+        self.terminal.size().position(at, self.terminal.in_pixels())
     }
 
     /// Whether the terminal reports pixels rather than cells.
     pub fn in_pixels(&self) -> bool {
-        self.pixels
+        self.terminal.in_pixels()
     }
 }
 
 impl Drop for MouseCapture {
     fn drop(&mut self) {
-        let _ = self.terminal.write(protocol::turn_off(self.pixels));
+        self.terminal.turn_off();
     }
-}
-
-fn has_pixels(terminal: &Terminal) -> bool {
-    terminal.size().cell().is_some()
-        && terminal
-            .ask(protocol::ASK_FOR_PIXELS)
-            .is_ok_and(|answers| protocol::has_pixels(&answers))
 }
 
 // Zeros are unknown

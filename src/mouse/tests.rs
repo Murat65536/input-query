@@ -1,10 +1,11 @@
+use super::protocol::{Input, Parser, read_sequence};
 use super::*;
 
 fn read(state: &mut State, sent: &str) {
     let mut parser = Parser::default();
     for byte in sent.bytes() {
         if let Some(Input::Sequence(sequence)) = parser.next(byte) {
-            state.read(&sequence);
+            read_sequence(&sequence, state);
         }
     }
 }
