@@ -157,6 +157,9 @@ mod tests {
 ///
 /// This enum contains all key codes supported by the Linux evdev subsystem,
 /// mapped cross-platform where possible.
+///
+/// Letters and symbols are named by their position on a US keyboard, whatever
+/// the layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyCode {
     KeyReserved,

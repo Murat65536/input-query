@@ -1,7 +1,10 @@
 //! Windows implementation using Win32 GetAsyncKeyState API.
 
 use crate::input_handler::{Error, KeyCode};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetKeyboardLayout, HKL, MAPVK_VSC_TO_VK, MapVirtualKeyExW, VIRTUAL_KEY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 /// Windows-specific input handler backend
 pub struct InputHandlerBackend;
@@ -27,67 +30,99 @@ impl InputHandlerBackend {
     ///
     /// `true` if the key is currently pressed, `false` otherwise.
     pub fn is_pressed(&self, key: KeyCode) -> bool {
-        let vk = Self::to_virtual_key(key);
+        let vk = match Self::to_scan_code(key) {
+            Some(scan_code) => Self::at_position(scan_code, Self::layout()),
+            None => Self::to_virtual_key(key),
+        };
         unsafe {
             GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000 != 0
         }
     }
 
+    /// The layout of the window in use, which Windows reads keys with.
+    fn layout() -> HKL {
+        // SAFETY: none of these take pointers
+        unsafe {
+            let layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None));
+            if layout.is_invalid() {
+                GetKeyboardLayout(0)
+            } else {
+                layout
+            }
+        }
+    }
+
+    fn at_position(scan_code: u32, layout: HKL) -> VIRTUAL_KEY {
+        // SAFETY: takes no pointers
+        VIRTUAL_KEY(unsafe { MapVirtualKeyExW(scan_code, MAPVK_VSC_TO_VK, Some(layout)) } as u16)
+    }
+
+    /// The position of a key that depends on the layout.
+    fn to_scan_code(key: KeyCode) -> Option<u32> {
+        Some(match key {
+            KeyCode::Key1 => 0x02,
+            KeyCode::Key2 => 0x03,
+            KeyCode::Key3 => 0x04,
+            KeyCode::Key4 => 0x05,
+            KeyCode::Key5 => 0x06,
+            KeyCode::Key6 => 0x07,
+            KeyCode::Key7 => 0x08,
+            KeyCode::Key8 => 0x09,
+            KeyCode::Key9 => 0x0A,
+            KeyCode::Key0 => 0x0B,
+            KeyCode::KeyMinus => 0x0C,
+            KeyCode::KeyEqual => 0x0D,
+            KeyCode::KeyQ => 0x10,
+            KeyCode::KeyW => 0x11,
+            KeyCode::KeyE => 0x12,
+            KeyCode::KeyR => 0x13,
+            KeyCode::KeyT => 0x14,
+            KeyCode::KeyY => 0x15,
+            KeyCode::KeyU => 0x16,
+            KeyCode::KeyI => 0x17,
+            KeyCode::KeyO => 0x18,
+            KeyCode::KeyP => 0x19,
+            KeyCode::KeyLeftBrace => 0x1A,
+            KeyCode::KeyRightBrace => 0x1B,
+            KeyCode::KeyA => 0x1E,
+            KeyCode::KeyS => 0x1F,
+            KeyCode::KeyD => 0x20,
+            KeyCode::KeyF => 0x21,
+            KeyCode::KeyG => 0x22,
+            KeyCode::KeyH => 0x23,
+            KeyCode::KeyJ => 0x24,
+            KeyCode::KeyK => 0x25,
+            KeyCode::KeyL => 0x26,
+            KeyCode::KeySemicolon => 0x27,
+            KeyCode::KeyApostrophe => 0x28,
+            KeyCode::KeyGrave => 0x29,
+            KeyCode::KeyBackslash => 0x2B,
+            KeyCode::KeyZ => 0x2C,
+            KeyCode::KeyX => 0x2D,
+            KeyCode::KeyC => 0x2E,
+            KeyCode::KeyV => 0x2F,
+            KeyCode::KeyB => 0x30,
+            KeyCode::KeyN => 0x31,
+            KeyCode::KeyM => 0x32,
+            KeyCode::KeyComma => 0x33,
+            KeyCode::KeyDot => 0x34,
+            KeyCode::KeySlash => 0x35,
+            KeyCode::Key102nd => 0x56,
+            KeyCode::KeyRo => 0x73,
+            KeyCode::KeyYen => 0x7D,
+            KeyCode::KeyKpcomma => 0x7E,
+            _ => return None,
+        })
+    }
+
     fn to_virtual_key(key: KeyCode) -> VIRTUAL_KEY {
         VIRTUAL_KEY(match key {
             KeyCode::KeyEsc => 0x1B,
-            KeyCode::Key1 => 0x31,
-            KeyCode::Key2 => 0x32,
-            KeyCode::Key3 => 0x33,
-            KeyCode::Key4 => 0x34,
-            KeyCode::Key5 => 0x35,
-            KeyCode::Key6 => 0x36,
-            KeyCode::Key7 => 0x37,
-            KeyCode::Key8 => 0x38,
-            KeyCode::Key9 => 0x39,
-            KeyCode::Key0 => 0x30,
-            KeyCode::KeyMinus => 0xBD,
-            KeyCode::KeyEqual => 0xBB,
             KeyCode::KeyBackspace => 0x08,
             KeyCode::KeyTab => 0x09,
-            KeyCode::KeyQ => 0x51,
-            KeyCode::KeyW => 0x57,
-            KeyCode::KeyE => 0x45,
-            KeyCode::KeyR => 0x52,
-            KeyCode::KeyT => 0x54,
-            KeyCode::KeyY => 0x59,
-            KeyCode::KeyU => 0x55,
-            KeyCode::KeyI => 0x49,
-            KeyCode::KeyO => 0x4F,
-            KeyCode::KeyP => 0x50,
-            KeyCode::KeyLeftBrace => 0xDB,
-            KeyCode::KeyRightBrace => 0xDD,
             KeyCode::KeyEnter => 0x0D,
             KeyCode::KeyLeftCtrl => 0xA2,
-            KeyCode::KeyA => 0x41,
-            KeyCode::KeyS => 0x53,
-            KeyCode::KeyD => 0x44,
-            KeyCode::KeyF => 0x46,
-            KeyCode::KeyG => 0x47,
-            KeyCode::KeyH => 0x48,
-            KeyCode::KeyJ => 0x4A,
-            KeyCode::KeyK => 0x4B,
-            KeyCode::KeyL => 0x4C,
-            KeyCode::KeySemicolon => 0xBA,
-            KeyCode::KeyApostrophe => 0xDE,
-            KeyCode::KeyGrave => 0xC0,
             KeyCode::KeyLeftShift => 0xA0,
-            KeyCode::KeyBackslash => 0xDC,
-            KeyCode::KeyZ => 0x5A,
-            KeyCode::KeyX => 0x58,
-            KeyCode::KeyC => 0x43,
-            KeyCode::KeyV => 0x56,
-            KeyCode::KeyB => 0x42,
-            KeyCode::KeyN => 0x4E,
-            KeyCode::KeyM => 0x4D,
-            KeyCode::KeyComma => 0xBC,
-            KeyCode::KeyDot => 0xBE,
-            KeyCode::KeySlash => 0xBF,
             KeyCode::KeyRightShift => 0xA1,
             KeyCode::KeyKpAsterisk => 0x6A,
             KeyCode::KeyLeftAlt => 0xA4,
@@ -131,7 +166,6 @@ impl InputHandlerBackend {
             KeyCode::KeyPrint => 0x2C,
             KeyCode::KeyRightCtrl => 0xA3,
             KeyCode::KeyRightAlt => 0xA5,
-            KeyCode::Key102nd => 0xE2,
             KeyCode::KeyCompose => 0x5D,
             KeyCode::KeyKp0 => 0x60,
             KeyCode::KeyKp1 => 0x61,
@@ -160,8 +194,6 @@ impl InputHandlerBackend {
             KeyCode::KeyF22 => 0x85,
             KeyCode::KeyF23 => 0x86,
             KeyCode::KeyF24 => 0x87,
-            KeyCode::KeyRo => 0xC1,
-            KeyCode::KeyKpcomma => 0xC2,
             KeyCode::KeyHangeul | KeyCode::KeyHanguel => 0x15,
             KeyCode::KeyHanja => 0x19,
             KeyCode::KeyHenkan => 0x1C,
@@ -198,5 +230,41 @@ impl SnapshotBackend {
     /// Checks if a specific key is currently pressed.
     pub fn is_pressed(&self, key: KeyCode) -> bool {
         InputHandlerBackend.is_pressed(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayoutList, KLF_NOTELLSHELL, LoadKeyboardLayoutW, UnloadKeyboardLayout, VK_A,
+        VK_Q, VK_W, VK_Z,
+    };
+    use windows::core::{PCWSTR, w};
+
+    fn keys_at_w_and_a(layout: PCWSTR) -> [VIRTUAL_KEY; 2] {
+        // SAFETY: `layout` is a string literal, and what it loads is unloaded
+        // only if it wasn't already there
+        unsafe {
+            let count = GetKeyboardLayoutList(None);
+            let layout = LoadKeyboardLayoutW(layout, KLF_NOTELLSHELL).unwrap();
+            let keys = [KeyCode::KeyW, KeyCode::KeyA].map(|key| {
+                InputHandlerBackend::at_position(
+                    InputHandlerBackend::to_scan_code(key).unwrap(),
+                    layout,
+                )
+            });
+            if GetKeyboardLayoutList(None) > count {
+                let _ = UnloadKeyboardLayout(layout);
+            }
+            keys
+        }
+    }
+
+    #[test]
+    fn keys_are_found_by_position() {
+        assert_eq!(keys_at_w_and_a(w!("00000409")), [VK_W, VK_A]);
+        // French
+        assert_eq!(keys_at_w_and_a(w!("0000040C")), [VK_Z, VK_Q]);
     }
 }
