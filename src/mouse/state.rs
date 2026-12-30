@@ -22,6 +22,7 @@ impl State {
         self.pressed = 0;
     }
 
+    #[cfg(any(unix, windows))]
     pub fn hold(&mut self, buttons: u32) {
         self.held = buttons;
         self.pressed |= buttons;
