@@ -133,26 +133,6 @@ impl Snapshot {
     }
 }
 
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nothing_is_pressed_while_unfocused() {
-        assert!(!Snapshot { backend: None }.is_pressed(KeyCode::KeyW));
-
-        // Needs a readable keyboard, which CI runners don't have
-        let Ok(mut handler) = InputHandler::new() else {
-            return;
-        };
-        assert!(handler.is_focused());
-        handler.set_focused(false);
-        assert!(handler.snapshot().backend.is_none());
-        assert!(!handler.is_pressed(KeyCode::KeyW));
-    }
-}
-
 /// Represents a keyboard key that can be queried.
 ///
 /// This enum contains all key codes supported by the Linux evdev subsystem,
@@ -811,4 +791,23 @@ pub enum KeyCode {
     BtnTriggerHappy39,
     BtnTriggerHappy40,
     KeyMax,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_pressed_while_unfocused() {
+        assert!(!Snapshot { backend: None }.is_pressed(KeyCode::KeyW));
+
+        // Needs a readable keyboard, which CI runners don't have
+        let Ok(mut handler) = InputHandler::new() else {
+            return;
+        };
+        assert!(handler.is_focused());
+        handler.set_focused(false);
+        assert!(handler.snapshot().backend.is_none());
+        assert!(!handler.is_pressed(KeyCode::KeyW));
+    }
 }
