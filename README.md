@@ -1,6 +1,6 @@
 # Input Query
 
-A cross-platform Rust library for querying keyboard key states without requiring a window context.
+A cross-platform Rust library for querying keyboard key states without requiring a window context, and the mouse in a terminal.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 ## Usage
@@ -28,6 +28,35 @@ fn main() {
     }
 }
 ```
+
+### Mouse
+
+In a terminal on Linux, macOS and other Unix systems, `MouseHandler` reads the mouse:
+
+```rust
+use input_query::{KeyCode, MouseHandler};
+use std::thread;
+use std::time::Duration;
+
+fn main() {
+    let mut mouse = MouseHandler::new().expect("can't read the mouse");
+
+    while !mouse.is_pressed(KeyCode::BtnRight) {
+        mouse.update();
+
+        // In cells, and parts of one if the terminal reports pixels
+        if let Some(position) = mouse.position() {
+            println!("{}, {}", position.column, position.row);
+        }
+
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+```
+
+Positions are precise to the pixel in terminals with SGR-Pixels (mode 1016), such as kitty and Ghostty, and to the cell in others.
+
+`MouseHandler` takes over the terminal's input. If your program already reads it, such as with crossterm, use `MouseCapture` instead.
 
 ## Platform-Specific Setup
 

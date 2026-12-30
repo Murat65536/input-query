@@ -1,6 +1,7 @@
 //! # input_query
 //!
-//! A cross-platform Rust library for querying keyboard key states without requiring a window context.
+//! A cross-platform Rust library for querying keyboard key states without requiring a window context,
+//! and the mouse in a terminal.
 //!
 //! ## Usage
 //!
@@ -33,6 +34,12 @@
 //! has focus can pass that on with [`InputHandler::set_focused`], so keys only
 //! count while it does.
 //!
+//! ## Mouse
+//!
+//! In a terminal on Unix, [`MouseHandler`] reads the mouse, in pixels if the
+//! terminal supports it. Programs that already read the terminal, such as with
+//! crossterm, can use [`MouseCapture`].
+//!
 //! ## Note on Permissions
 //!
 //! - **Linux**: Requires read access to `/dev/input/event*` devices. You may need to add your user
@@ -43,6 +50,11 @@
 //! - **Windows**: No special permissions required.
 //!
 //! On other platforms, [`InputHandler::new`] returns [`Error::Unsupported`].
+//!
+//! Reading the mouse needs no permission. It isn't supported on Windows yet.
 
 pub mod input_handler;
 pub use input_handler::{Error, InputHandler, KeyCode, Snapshot};
+
+mod mouse;
+pub use mouse::{MouseCapture, MouseHandler, MousePosition, MouseScroll};

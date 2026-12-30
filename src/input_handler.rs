@@ -22,7 +22,8 @@ use unsupported::{InputHandlerBackend, SnapshotBackend};
 
 use std::fmt;
 
-/// Why an [`InputHandler`] couldn't be created.
+/// Why an [`InputHandler`], [`MouseHandler`](crate::MouseHandler) or
+/// [`MouseCapture`](crate::MouseCapture) couldn't be created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
@@ -32,7 +33,9 @@ pub enum Error {
     PermissionDenied,
     /// No keyboard was found.
     NoKeyboard,
-    /// The keyboard can't be read on this platform.
+    /// The program isn't running in a terminal, which the mouse is read from.
+    NoTerminal,
+    /// The keyboard or mouse can't be read on this platform.
     Unsupported,
 }
 
@@ -47,7 +50,8 @@ impl fmt::Display for Error {
             }
             Self::PermissionDenied => "no permission to read the keyboard",
             Self::NoKeyboard => "no keyboard found",
-            Self::Unsupported => "reading the keyboard isn't supported on this platform",
+            Self::NoTerminal => "no terminal to read the mouse from",
+            Self::Unsupported => "reading input isn't supported on this platform",
         })
     }
 }
