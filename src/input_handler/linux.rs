@@ -1,44 +1,35 @@
 //! Linux implementation using evdev for direct input device access.
 
-use evdev::{self, AttributeSet};
-use std::{fs, io};
 use crate::input_handler::{Error, KeyCode};
+use evdev::{self, AttributeSet};
+use std::ffi::{CStr, OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::fd::FromRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+
+const DEVICES: &str = "/dev/input";
 
 /// Linux-specific input handler backend
 pub struct InputHandlerBackend {
-    devices: Vec<evdev::Device>,
+    devices: Mutex<Devices>,
 }
 
 impl InputHandlerBackend {
     /// Creates a new input handler backend.
     pub fn new() -> Result<Self, Error> {
-        let entries = fs::read_dir("/dev/input").map_err(|_| Error::NoKeyboard)?;
-        let mut devices = Vec::new();
-        let mut permission_denied = false;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let is_event_device = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("event"));
-            if !is_event_device {
-                continue;
-            }
-            match evdev::Device::open(&path) {
-                // Keep only devices that support key events
-                Ok(device) if device.supported_keys().is_some() => devices.push(device),
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                    permission_denied = true;
-                }
-                Err(_) => {}
-            }
-        }
+        let mut devices = Devices {
+            open: Vec::new(),
+            watch: watch_devices().ok(),
+        };
+        let permission_denied = devices.open_all().map_err(|_| Error::NoKeyboard)?;
 
         // Some devices with keys, like game controllers, are usually readable
         // without the permission keyboards need, so it takes a keyboard to know
         // that keys can be read
-        let has_keyboard = devices.iter().any(|device| {
+        let has_keyboard = devices.open.iter().any(|(_, device)| {
             device
                 .supported_keys()
                 .is_some_and(|keys| keys.contains(evdev::KeyCode::KEY_A))
@@ -46,20 +37,22 @@ impl InputHandlerBackend {
         if !has_keyboard && permission_denied {
             return Err(Error::PermissionDenied);
         }
-        if devices.is_empty() {
+        if devices.open.is_empty() {
             return Err(Error::NoKeyboard);
         }
-        Ok(InputHandlerBackend { devices })
+        Ok(InputHandlerBackend {
+            devices: Mutex::new(devices),
+        })
     }
 
     /// Reads the state of every key on every device.
     pub fn snapshot(&self) -> SnapshotBackend {
-        SnapshotBackend {
-            states: self
-                .devices
-                .iter()
-                .filter_map(|device| device.get_key_state().ok())
-                .collect(),
+        let mut devices = self.devices.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let states = devices.read();
+            if !devices.update() {
+                return SnapshotBackend { states };
+            }
         }
     }
 
@@ -730,6 +723,106 @@ impl InputHandlerBackend {
             KeyCode::KeyMax => 767,
         }
     }
+}
+
+/// The devices with keys, by file name
+struct Devices {
+    open: Vec<(OsString, evdev::Device)>,
+    /// Reports added devices, unless that failed or `/dev/input` is gone
+    watch: Option<File>,
+}
+
+impl Devices {
+    /// Reads the devices, and closes those that were disconnected.
+    fn read(&mut self) -> Vec<AttributeSet<evdev::KeyCode>> {
+        let mut states = Vec::with_capacity(self.open.len());
+        self.open.retain(|(_, device)| match device.get_key_state() {
+            Ok(state) => {
+                states.push(state);
+                true
+            }
+            Err(error) => error.raw_os_error() != Some(libc::ENODEV),
+        });
+        states
+    }
+
+    /// Opens devices added since the last call, and returns whether there may
+    /// be any.
+    fn update(&mut self) -> bool {
+        let Some(watch) = &self.watch else {
+            self.watch = watch_devices().ok();
+            return self.watch.is_some() && self.open_all().is_ok();
+        };
+        let events = read_events(watch);
+        let changed = !events.is_empty();
+        for (mask, name) in events {
+            if mask & libc::IN_IGNORED != 0 {
+                // The folder goes away with its last device
+                self.watch = None;
+            } else {
+                let _ = self.open(name);
+            }
+        }
+        changed
+    }
+
+    /// Opens every device, and returns whether any needs more permission.
+    fn open_all(&mut self) -> io::Result<bool> {
+        let mut permission_denied = false;
+        for entry in fs::read_dir(DEVICES)?.flatten() {
+            if let Err(error) = self.open(entry.file_name()) {
+                permission_denied |= error.kind() == io::ErrorKind::PermissionDenied;
+            }
+        }
+        Ok(permission_denied)
+    }
+
+    /// Opens a device if it has keys and isn't open yet.
+    fn open(&mut self, name: OsString) -> io::Result<()> {
+        if name.as_bytes().starts_with(b"event") && self.open.iter().all(|(open, _)| *open != name)
+        {
+            let device = evdev::Device::open(Path::new(DEVICES).join(&name))?;
+            if device.supported_keys().is_some() {
+                self.open.push((name, device));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Watches for devices being added, and for the permissions they get afterwards.
+fn watch_devices() -> io::Result<File> {
+    let path = c"/dev/input";
+    // SAFETY: the path ends in a nul, and only the `File` owns the descriptor
+    unsafe {
+        let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let watch = File::from_raw_fd(fd);
+        if libc::inotify_add_watch(fd, path.as_ptr(), libc::IN_CREATE | libc::IN_ATTRIB) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(watch)
+    }
+}
+
+/// Reads the mask and file name of each waiting event.
+fn read_events(mut watch: &File) -> Vec<(u32, OsString)> {
+    let mut events = Vec::new();
+    let mut buffer = [0; 4096];
+    while let Ok(length @ 1..) = watch.read(&mut buffer) {
+        let mut rest = &buffer[..length];
+        // Laid out as in `libc::inotify_event`, with the name after it
+        while let Some((header, after)) = rest.split_first_chunk::<16>() {
+            let field = |at: usize| u32::from_ne_bytes([0, 1, 2, 3].map(|i| header[at + i]));
+            let (name, after) = after.split_at(field(12) as usize);
+            let name = CStr::from_bytes_until_nul(name).unwrap_or_default();
+            events.push((field(4), OsStr::from_bytes(name.to_bytes()).to_owned()));
+            rest = after;
+        }
+    }
+    events
 }
 
 /// Key states read from every device at once

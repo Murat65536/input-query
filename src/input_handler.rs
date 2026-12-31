@@ -67,6 +67,8 @@ pub struct InputHandler {
 impl InputHandler {
     /// Creates a new input handler.
     ///
+    /// It keeps up with keyboards that are connected later.
+    ///
     /// # Errors
     ///
     /// Fails if no keyboard can be read, such as when the permissions described
