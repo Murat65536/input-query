@@ -74,9 +74,11 @@ Add your user to the `input` group:
 
 On macOS, the application needs "Input Monitoring" permission:
 
-1. Run your application
-2. When prompted, or manually go to: **System Preferences → Security & Privacy → Privacy → Input Monitoring**
-3. Add and enable your application
+1. Run your application, which asks for the permission
+2. Allow it in **System Settings → Privacy & Security → Input Monitoring**
+3. Restart your application
+
+A program run in a terminal uses the terminal's permission.
 
 ### Windows
 

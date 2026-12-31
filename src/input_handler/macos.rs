@@ -10,15 +10,16 @@ use core_graphics::event_source::CGEventSourceStateID;
 ///
 /// # Permissions
 ///
-/// This requires "Input Monitoring" permission on macOS. You may need to grant
-/// this permission in System Preferences → Security & Privacy → Privacy → Input Monitoring.
+/// This requires "Input Monitoring" permission on macOS, which the user grants
+/// in System Settings → Privacy & Security → Input Monitoring.
 pub struct InputHandlerBackend;
 
 impl InputHandlerBackend {
     /// Creates a new input handler backend, if Input Monitoring is allowed.
+    /// Asks the user for it otherwise.
     pub fn new() -> Result<Self, Error> {
-        // SAFETY: takes no arguments and only reports the permission
-        if unsafe { CGPreflightListenEventAccess() } {
+        // SAFETY: neither takes arguments
+        if unsafe { CGPreflightListenEventAccess() || CGRequestListenEventAccess() } {
             Ok(InputHandlerBackend)
         } else {
             Err(Error::PermissionDenied)
@@ -208,4 +209,6 @@ unsafe extern "C" {
     fn CGEventSourceButtonState(state: CGEventSourceStateID, button: u32) -> bool;
     // Whether the application has Input Monitoring access (macOS 10.15 and later)
     fn CGPreflightListenEventAccess() -> bool;
+    // Asks the user for it if it's missing
+    fn CGRequestListenEventAccess() -> bool;
 }

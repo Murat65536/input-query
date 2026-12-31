@@ -45,8 +45,8 @@
 //! - **Linux**: Requires read access to `/dev/input/event*` devices. You may need to add your user
 //!   to the `input` group or run with appropriate permissions. Without it,
 //!   [`InputHandler::new`] returns [`Error::PermissionDenied`].
-//! - **macOS**: Requires accessibility permissions. The application may need to be granted
-//!   "Input Monitoring" permission in System Preferences → Security & Privacy → Privacy.
+//! - **macOS**: Requires "Input Monitoring" permission, which [`InputHandler::new`] asks the user
+//!   for. Without it, it returns [`Error::PermissionDenied`].
 //! - **Windows**: No special permissions required.
 //!
 //! On other platforms, [`InputHandler::new`] returns [`Error::Unsupported`].

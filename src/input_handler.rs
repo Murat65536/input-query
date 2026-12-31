@@ -69,6 +69,9 @@ impl InputHandler {
     ///
     /// It keeps up with keyboards that are connected later.
     ///
+    /// On macOS, this asks the user for Input Monitoring access if it's missing.
+    /// The application has to be restarted once they allow it.
+    ///
     /// # Errors
     ///
     /// Fails if no keyboard can be read, such as when the permissions described
